@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { Accelerometer } from 'expo-sensors';
 
-/** Minimum time between two shake events, so one shake = one roll. */
-const COOLDOWN_MS = 1200;
+import { SHAKE_COOLDOWN_MS } from './shakeConfig';
+
 
 /**
  * Calls `onShake` whenever the device is shaken harder than `threshold`
@@ -25,7 +25,7 @@ export function useShake(onShake: () => void, threshold: number, enabled = true)
       subscription = Accelerometer.addListener(({ x, y, z }) => {
         const force = Math.sqrt(x * x + y * y + z * z);
         const now = Date.now();
-        if (force > threshold && now - lastShake > COOLDOWN_MS) {
+        if (force > threshold && now - lastShake > SHAKE_COOLDOWN_MS) {
           lastShake = now;
           callback.current();
         }

@@ -9,6 +9,18 @@ concurrency:
   group: android-apk-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write # to publish the APK as a GitHub Release from main
+
+env:
+  # Each build gets a higher version code, so Android installs it as an update.
+  ANDROID_VERSION_CODE: ${{ github.run_number }}
+  # SHA-256 of the LiarDice release certificate (public, not a secret).
+  RELEASE_CERT_SHA256: 0fcfad5a74d260ea512017d32d634386d2859fb805d0eefd353e353261d354f3
+  # The release key is only used for main: unreviewed branch code never runs with it.
+  # Other branches build with the debug key, which is fine for testing.
+  SIGN_FOR_RELEASE: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -37,6 +49,20 @@ jobs:
       - name: Unit tests
         run: npm test -- --ci
 
+      - name: Set up release signing key
+        if: env.SIGN_FOR_RELEASE == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/liardice-release.p12"
+          {
+            echo "LIARDICE_KEYSTORE_PATH=$RUNNER_TEMP/liardice-release.p12"
+            echo "LIARDICE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "LIARDICE_KEY_ALIAS=liardice"
+            echo "LIARDICE_KEY_PASSWORD=$KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
         env:
@@ -44,11 +70,36 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        run: |
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/LiarDice.apk"
+
+      - name: Check APK signature
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
+          "$APKSIGNER" verify --print-certs LiarDice.apk | tee certs.txt
+          if [ "$SIGN_FOR_RELEASE" = "true" ]; then
+            grep -qi "SHA-256 digest: $RELEASE_CERT_SHA256" certs.txt \
+              || { echo "::error::APK is not signed with the LiarDice release key"; exit 1; }
+          else
+            echo "::notice::Signed with the debug key (testing only): release signing runs on main once the key secrets are set."
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: LiarDice-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: LiarDice.apk
           if-no-files-found: error
+
+      - name: Publish APK as the latest GitHub Release
+        # Only release-signed builds of main are published for public download.
+        if: env.SIGN_FOR_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" LiarDice.apk \
+            --target "${{ github.sha }}" \
+            --title "LiarDice (build ${{ github.run_number }})" \
+            --notes "Android app built from ${{ github.sha }}. Download LiarDice.apk below and open it on your phone." \
+            --latest
