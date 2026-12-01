@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
 import { useAudioPlayer } from 'expo-audio';
@@ -9,24 +9,35 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { Cup } from './src/components/Cup';
 import { DieView } from './src/components/DieView';
 import { FaceCounts } from './src/components/FaceCounts';
+import { GetAppBanner } from './src/components/GetAppBanner';
 import { SettingsModal } from './src/components/SettingsModal';
 import { useShake } from './src/hooks/useShake';
 import { createDice, createDie, Die, MAX_DICE, MIN_DICE, rollAll } from './src/dice';
+import { motionPermissionNeeded, onMotionEvent, requestMotionPermission } from './src/motionPermission';
 import { Settings, SHAKE_THRESHOLDS, usePersistedSettings } from './src/settings';
 
 const ROLL_DURATION_MS = 600;
 
+const isWeb = Platform.OS === 'web';
+/** Content width cap, so a wide desktop browser still shows a phone-shaped layout. */
+const MAX_WIDTH = 560;
+
 export default function App() {
   const { settings, update } = usePersistedSettings();
+
+  // Web: the service worker caches the app so it works offline once visited.
+  useEffect(() => {
+    if (isWeb && !__DEV__ && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+  }, []);
 
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
-      {settings ? (
-        <DiceScreen settings={settings} updateSettings={update} />
-      ) : (
-        <View style={styles.container} />
-      )}
+      <View style={styles.page}>
+        {settings && <DiceScreen settings={settings} updateSettings={update} />}
+      </View>
     </SafeAreaProvider>
   );
 }
@@ -43,7 +54,7 @@ type DiceScreenProps = {
 
 function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const width = Math.min(useWindowDimensions().width, MAX_WIDTH);
   const [dice, setDice] = useState<Die[]>(() => createDice(settings.diceCount));
   const [rolling, setRolling] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -52,6 +63,10 @@ function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
   /** The player is holding the cup up to look underneath. */
   const [peeking, setPeeking] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Safari on iPhone only sends motion events after the user allows it from a tap. */
+  const [motion, setMotion] = useState<'needed' | 'granted' | 'denied'>(() =>
+    motionPermissionNeeded() ? 'needed' : 'granted',
+  );
   const rollSound = useAudioPlayer(require('./assets/sounds/dice-roll.mp3'));
   const shuffleTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -92,7 +107,23 @@ function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
     if (shuffleTimer.current) clearInterval(shuffleTimer.current);
   }, []);
 
-  useShake(roll, SHAKE_THRESHOLDS[settings.shakeSensitivity], !settingsOpen);
+  useShake(roll, SHAKE_THRESHOLDS[settings.shakeSensitivity], !settingsOpen && motion === 'granted');
+
+  // Browsers that send motion events without asking (Chrome on Android) don't need the button.
+  useEffect(() => {
+    if (motion !== 'needed') return;
+    return onMotionEvent(() => setMotion('granted'));
+  }, [motion]);
+
+  // Must run inside a tap handler: Safari ignores the request otherwise.
+  const enableShake = () => {
+    requestMotionPermission().then((granted) => setMotion(granted ? 'granted' : 'denied'));
+  };
+
+  const pressRoll = () => {
+    if (motion === 'needed') enableShake();
+    roll();
+  };
 
   const tap = () => {
     if (vibration) Haptics.selectionAsync().catch(() => {});
@@ -120,11 +151,14 @@ function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
     ? 'Dice locked · Unlock to roll again'
     : covered
       ? 'Hold the cup to peek · Reveal to show everyone'
-      : 'Shake the phone or press Roll';
+      : motion === 'granted'
+        ? 'Shake the phone or press Roll'
+        : 'Press Roll to roll the dice';
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }]}>
       {settings.keepAwake && <KeepScreenAwake />}
+      {isWeb && <GetAppBanner />}
 
       <View style={styles.header}>
         <View style={styles.headerSide} />
@@ -194,6 +228,15 @@ function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
         )}
       </View>
       <Text style={styles.hint}>{hint}</Text>
+      {motion === 'needed' && (
+        <Pressable
+          style={({ pressed }) => [styles.pill, pressed && styles.pressed]}
+          onPress={enableShake}
+          accessibilityRole="button"
+        >
+          <Text style={styles.pillText}>📳 Enable shake to roll</Text>
+        </Pressable>
+      )}
 
       <View style={styles.actions}>
         <Pressable
@@ -218,7 +261,7 @@ function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
             pressed && styles.pressed,
             (locked || rolling) && styles.disabled,
           ]}
-          onPress={roll}
+          onPress={pressRoll}
           disabled={locked || rolling}
           accessibilityRole="button"
         >
@@ -251,9 +294,13 @@ function CounterButton({ label, onPress, disabled }: { label: string; onPress: (
 }
 
 const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: '#0b5d3b' },
   container: {
     flex: 1,
-    backgroundColor: '#0b5d3b',
+    // Keeps the layout phone-shaped in a wide desktop browser window.
+    width: '100%',
+    maxWidth: MAX_WIDTH,
+    alignSelf: 'center',
     alignItems: 'center',
     paddingHorizontal: 24,
   },

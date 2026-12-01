@@ -128,3 +128,13 @@ centered(432, 0.5, mono=True).save(ASSETS / "android-icon-monochrome.png")
 centered(1024, 0.6).save(ASSETS / "splash-icon.png")
 on_background(48, 0.86).save(ASSETS / "favicon.png")
 print("icons written to", ASSETS)
+
+# Web app (PWA) icons, served from public/.
+PUBLIC = ASSETS.parent / "public" / "icons"
+PUBLIC.mkdir(parents=True, exist_ok=True)
+for size in (192, 512):
+    on_background(size, 0.74).convert("RGB").save(PUBLIC / f"icon-{size}.png")
+# "Maskable": the browser may crop to any shape, so keep the logo in the central 80%.
+on_background(512, 0.6).convert("RGB").save(PUBLIC / "icon-maskable-512.png")
+on_background(180, 0.74).convert("RGB").save(PUBLIC / "apple-touch-icon.png")
+print("web icons written to", PUBLIC)

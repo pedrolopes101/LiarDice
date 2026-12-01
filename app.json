@@ -21,7 +21,13 @@
       "package": "com.pedrolopes.liardice"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "name": "LiarDice",
+      "shortName": "LiarDice",
+      "description": "Roll, hide and peek at your dice for Liar's Dice. Shake your phone to roll.",
+      "themeColor": "#0B5D3B",
+      "backgroundColor": "#0B5D3B"
     },
     "plugins": [
       [
@@ -31,7 +37,11 @@
           "recordAudioAndroid": false,
           "enableBackgroundPlayback": false
         }
-      ]
-    ]
+      ],
+      "./plugins/withReleaseSigning"
+    ],
+    "experiments": {
+      "baseUrl": "/LiarDice"
+    }
   }
 }
