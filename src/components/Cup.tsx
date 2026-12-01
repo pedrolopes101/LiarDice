@@ -3,13 +3,17 @@ import { Animated, Easing, StyleSheet, Text } from 'react-native';
 
 type Props = {
   rolling: boolean;
+  /** Width in points; the cup scales to it (220 is full size). */
+  size?: number;
 };
+
+const FULL_SIZE = 220;
 
 /**
  * The dice cup drawn over hidden dice. Peeking is handled by the parent, so the
  * press survives swapping the cup for the dice while the finger is down.
  */
-export function Cup({ rolling }: Props) {
+export function Cup({ rolling, size = FULL_SIZE }: Props) {
   const wiggle = useRef(new Animated.Value(0)).current;
 
   // Rattle the cup while the dice roll underneath it.
@@ -32,7 +36,7 @@ export function Cup({ rolling }: Props) {
   const rotate = wiggle.interpolate({ inputRange: [-1, 1], outputRange: ['-6deg', '6deg'] });
 
   return (
-    <Animated.View style={[styles.cup, { transform: [{ rotate }] }]}>
+    <Animated.View style={[styles.cup, { transform: [{ scale: size / FULL_SIZE }, { rotate }] }]}>
       <Text style={styles.icon}>🎲</Text>
       <Text style={styles.label}>{rolling ? 'Rolling…' : 'Hold to peek'}</Text>
     </Animated.View>
