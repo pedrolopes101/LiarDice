@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { LayoutChangeEvent, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
 import { useAudioPlayer } from 'expo-audio';
@@ -13,6 +13,7 @@ import { GetAppBanner } from './src/components/GetAppBanner';
 import { SettingsModal } from './src/components/SettingsModal';
 import { useShake } from './src/hooks/useShake';
 import { createDice, createDie, Die, MAX_DICE, MIN_DICE, rollAll } from './src/dice';
+import { fitDice } from './src/layout';
 import { motionPermissionNeeded, onMotionEvent, requestMotionPermission } from './src/motionPermission';
 import { Settings, SHAKE_THRESHOLDS, usePersistedSettings } from './src/settings';
 
@@ -54,7 +55,8 @@ type DiceScreenProps = {
 
 function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
   const insets = useSafeAreaInsets();
-  const width = Math.min(useWindowDimensions().width, MAX_WIDTH);
+  /** Space available for the dice, measured once the board is laid out. */
+  const [board, setBoard] = useState({ width: 0, height: 0 });
   const [dice, setDice] = useState<Die[]>(() => createDice(settings.diceCount));
   const [rolling, setRolling] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -73,8 +75,15 @@ function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
   const { hideAfterRoll, vibration, sound } = settings;
   const showDice = !covered || peeking;
   const total = dice.reduce((sum, d) => sum + d.value, 0);
-  const columns = dice.length > 9 ? 4 : 3;
-  const dieSize = Math.min(90, (width - 48) / columns - 16);
+  // Biggest dice that fit the board's actual size, so they never spill over
+  // other controls (e.g. in a phone browser with its address bar showing).
+  const layout = fitDice(dice.length, board.width, board.height);
+  const cupSize = Math.min(220, board.width * 0.8, board.height / 0.9);
+
+  const onBoardLayout = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setBoard((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+  };
 
   // Turning the cup off uncovers the dice straight away.
   useEffect(() => {
@@ -182,11 +191,14 @@ function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
         <CounterButton label="+" onPress={() => changeCount(1)} disabled={rolling || locked || dice.length >= MAX_DICE} />
       </View>
 
-      {/* The board fills the free space and centers its content whatever the
-          number of dice. While covered, the whole board is the peek area: it
-          stays mounted, so releasing the finger always ends the peek. */}
+      {/* The board fills the free space and centers the dice in it. While
+          covered, the whole board is the peek area. The dice and the cup both
+          stay mounted and only switch visibility: in browsers a touch's release
+          goes to the element first touched, so swapping it out mid-press would
+          lose the release and leave the dice showing. */}
       <Pressable
         style={styles.board}
+        onLayout={onBoardLayout}
         disabled={!covered || rolling}
         onPressIn={() => setPeeking(true)}
         onPressOut={() => setPeeking(false)}
@@ -195,14 +207,25 @@ function DiceScreen({ settings, updateSettings }: DiceScreenProps) {
         accessibilityLabel={covered ? 'Dice are hidden under the cup' : undefined}
         accessibilityHint={covered ? 'Press and hold to peek at your dice' : undefined}
       >
-        {showDice ? (
-          <View style={styles.diceRow}>
-            {dice.map((d) => (
-              <DieView key={d.id} value={d.value} locked={locked} rolling={rolling} size={dieSize} />
-            ))}
+        <View
+          style={[
+            styles.diceRow,
+            {
+              gap: layout.gap,
+              width: layout.columns * layout.size + (layout.columns - 1) * layout.gap,
+            },
+            !showDice && styles.invisible,
+          ]}
+          aria-hidden={!showDice}
+        >
+          {dice.map((d) => (
+            <DieView key={d.id} value={d.value} locked={locked} rolling={rolling} size={layout.size} />
+          ))}
+        </View>
+        {covered && (
+          <View style={[styles.cupLayer, peeking && styles.invisible]}>
+            <Cup rolling={rolling} size={cupSize} />
           </View>
-        ) : (
-          <Cup rolling={rolling} />
         )}
       </Pressable>
 
@@ -322,7 +345,10 @@ const styles = StyleSheet.create({
   count: { color: '#fff', fontSize: 20, fontWeight: '600', minWidth: 90, textAlign: 'center' },
   board: {
     flex: 1,
+    // Lets the board shrink below its content on the web, so the dice get resized instead.
+    minHeight: 0,
     alignSelf: 'stretch',
+    alignItems: 'center',
     justifyContent: 'center',
     marginVertical: 16,
   },
@@ -330,8 +356,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: 20,
   },
+  cupLayer: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    // Touches go to the board underneath, which never changes during a press.
+    pointerEvents: 'none',
+  },
+  invisible: { opacity: 0 },
   pill: {
     paddingHorizontal: 20,
     paddingVertical: 10,
